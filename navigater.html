@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blind Voice Navigator - Developer: Shivam Gupta</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: Arial, sans-serif;
+        }
+        body {
+            background-color: #000000;
+            color: #FFFFFF;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+        header {
+            text-align: center;
+            margin-bottom: 5px;
+        }
+        h1 {
+            font-size: 24px;
+            color: #FFD700;
+            margin: 0 0 6px 0;
+        }
+        .dev-credit {
+            font-size: 16px;
+            color: #00FF7F;
+            margin: 0;
+            font-weight: bold;
+        }
+        label {
+            font-size: 18px;
+            font-weight: bold;
+            display: block;
+            margin-bottom: 6px;
+        }
+        input {
+            width: 100%;
+            padding: 16px;
+            font-size: 20px;
+            border-radius: 10px;
+            border: 2px solid #FFD700;
+            background-color: #1A1A1A;
+            color: #FFFFFF;
+        }
+        input[readonly] {
+            background-color: #2B2B2B;
+            color: #00FF7F;
+            border-color: #555;
+        }
+        button {
+            width: 100%;
+            padding: 18px;
+            font-size: 20px;
+            font-weight: bold;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            margin-top: 5px;
+        }
+        #saveBtn {
+            background-color: #00C853;
+            color: #000000;
+        }
+        #toggleListBtn {
+            background-color: #2979FF;
+            color: #FFFFFF;
+        }
+        #stopNavBtn {
+            background-color: #D50000;
+            color: #FFFFFF;
+            display: none;
+        }
+        #statusBox {
+            background-color: #1E1E1E;
+            border-left: 6px solid #FFD700;
+            padding: 15px;
+            font-size: 18px;
+            line-height: 1.5;
+            border-radius: 8px;
+        }
+        #savedListContainer {
+            display: none;
+            flex-direction: column;
+            gap: 12px;
+            margin-top: 10px;
+        }
+        .place-card {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        .go-btn {
+            flex: 4;
+            background-color: #FFD700;
+            color: #000000;
+            text-align: left;
+            padding: 16px;
+        }
+        .del-btn {
+            flex: 1;
+            background-color: #FF5252;
+            color: #FFFFFF;
+            padding: 16px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1 aria-label="ब्लाइंड वॉइस नेविगेटर ऐप">वॉइस रास्ता गाइड</h1>
+        <p class="dev-credit" aria-label="डेवलपर नेम शिवम गुप्ता">डेवलपर नेम: शिवम गुप्ता</p>
+    </header>
+
+    <div>
+        <label for="placeName">1. जगह का नाम लिखें (Enter Place Name):</label>
+        <input type="text" id="placeName" placeholder="जैसे: Home या Shop" aria-label="जगह का नाम लिखें, एडिट बॉक्स" autofocus>
+    </div>
+
+    <div>
+        <label for="currentLoc">2. आपकी मौजूदा लोकेशन (Auto Locked):</label>
+        <input type="text" id="currentLoc" readonly value="लोकेशन खोजी जा रही है..." aria-label="आपकी मौजूदा जीपीएस लोकेशन, इसे बदला नहीं जा सकता">
+    </div>
+
+    <button id="saveBtn" onclick="saveLocation()" aria-label="इस जगह को सेव करें">लोकेशन सेव करें (Save)</button>
+
+    <button id="toggleListBtn" onclick="toggleSavedList()" aria-label="सेव की गई जगहों की लिस्ट खोलें या बंद करें">सेव लिस्ट देखें (Saved List)</button>
+
+    <button id="stopNavBtn" onclick="stopNavigation()" aria-label="रास्ता बताना बंद करें">नेविगेशन बंद करें (Stop)</button>
+
+    <div id="statusBox" role="status" aria-live="polite">
+        तैयार है। कृपया ऊपर जगह का नाम लिखें या सेव लिस्ट खोलें।
+    </div>
+
+    <div id="savedListContainer" aria-label="सेव की गई जगहों की सूची"></div>
+
+    <script>
+        let userLat = null;
+        let userLon = null;
+        let watchId = null;
+        let activeDestination = null;
+        let routeSteps = [];
+        let currentStepIndex = 0;
+        let lastSpokenDist = null;
+
+        function speak(text, interrupt = true) {
+            document.getElementById("statusBox").innerText = text;
+            if ('speechSynthesis' in window) {
+                if (interrupt) {
+                    window.speechSynthesis.cancel();
+                }
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'hi-IN';
+                utterance.rate = 0.95;
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        window.onload = function() {
+            document.getElementById("placeName").focus();
+            if ("geolocation" in navigator) {
+                watchId = navigator.geolocation.watchPosition(
+                    (position) => {
+                        userLat = position.coords.latitude;
+                        userLon = position.coords.longitude;
+                        document.getElementById("currentLoc").value = `${userLat.toFixed(5)}, ${userLon.toFixed(5)} (लॉक है)`;
+                        
+                        if (activeDestination) {
+                            updateNavigation();
+                        }
+                    },
+                    (error) => {
+                        document.getElementById("currentLoc").value = "GPS लोकेशन नहीं मिल रही है। लोकेशन ऑन करें।";
+                        speak("कृपया अपने फोन की जीपीएस लोकेशन चालू करें।");
+                    },
+                    { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+                );
+            } else {
+                speak("आपके फोन में जीपीएस सपोर्ट नहीं है।");
+            }
+        };
+
+        function saveLocation() {
+            const nameInput = document.getElementById("placeName");
+            const placeName = nameInput.value.trim();
+
+            if (!placeName) {
+                speak("कृपया पहले जगह का नाम लिखें।");
+                nameInput.focus();
+                return;
+            }
+            if (userLat === null || userLon === null) {
+                speak("अभी आपकी लोकेशन नहीं मिली है, कृपया कुछ सेकंड रुकें।");
+                return;
+            }
+
+            let savedPlaces = JSON.parse(localStorage.getItem("blindNavPlaces")) || [];
+            savedPlaces.push({
+                id: Date.now(),
+                name: placeName,
+                lat: userLat,
+                lon: userLon
+            });
+
+            localStorage.setItem("blindNavPlaces", JSON.stringify(savedPlaces));
+            nameInput.value = "";
+            speak(`${placeName} की लोकेशन सेव हो गई है।`);
+            renderSavedList();
+        }
+
+        function toggleSavedList() {
+            const container = document.getElementById("savedListContainer");
+            if (container.style.display === "flex") {
+                container.style.display = "none";
+                speak("सेव लिस्ट बंद कर दी गई है।");
+            } else {
+                renderSavedList();
+                container.style.display = "flex";
+                speak("सेव लिस्ट खुल गई है। किसी भी जगह पर क्लिक करके रास्ता शुरू करें।");
+            }
+        }
+
+        function renderSavedList() {
+            const container = document.getElementById("savedListContainer");
+            const savedPlaces = JSON.parse(localStorage.getItem("blindNavPlaces")) || [];
+            container.innerHTML = "";
+
+            if (savedPlaces.length === 0) {
+                container.innerHTML = "<p>अभी कोई भी जगह सेव नहीं है।</p>";
+                return;
+            }
+
+            savedPlaces.forEach((place) => {
+                const card = document.createElement("div");
+                card.className = "place-card";
+
+                const goBtn = document.createElement("button");
+                goBtn.className = "go-btn";
+                goBtn.innerText = `📍 ${place.name} पर जाएं`;
+                goBtn.setAttribute("aria-label", `${place.name} के लिए बोलकर रास्ता शुरू करें`);
+                goBtn.onclick = () => startNavigation(place);
+
+                const delBtn = document.createElement("button");
+                delBtn.className = "del-btn";
+                delBtn.innerText = "हटाएं";
+                delBtn.setAttribute("aria-label", `${place.name} को लिस्ट से हटाएं`);
+                delBtn.onclick = () => deletePlace(place.id, place.name);
+
+                card.appendChild(goBtn);
+                card.appendChild(delBtn);
+                container.appendChild(card);
+            });
+        }
+
+        function deletePlace(id, name) {
+            let savedPlaces = JSON.parse(localStorage.getItem("blindNavPlaces")) || [];
+            savedPlaces = savedPlaces.filter(p => p.id !== id);
+            localStorage.setItem("blindNavPlaces", JSON.stringify(savedPlaces));
+            speak(`${name} को लिस्ट से हटा दिया गया है।`);
+            renderSavedList();
+        }
+
+        function getDistanceMeters(lat1, lon1, lat2, lon2) {
+            const R = 6371e3;
+            const φ1 = lat1 * Math.PI / 180;
+            const φ2 = lat2 * Math.PI / 180;
+            const Δφ = (lat2 - lat1) * Math.PI / 180;
+            const Δλ = (lon2 - lon1) * Math.PI / 180;
+
+            const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+                      Math.cos(φ1) * Math.cos(φ2) *
+                      Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return Math.round(R * c);
+        }
+
+        function translateDirection(modifier, type) {
+            if (type === "arrive") return "मंजिल पर पहुँचें";
+            if (!modifier) return "सीधे चलें";
+            if (modifier.includes("left")) return "बाएं (Left) मुड़ें";
+            if (modifier.includes("right")) return "दाएं (Right) मुड़ें";
+            if (modifier.includes("uturn")) return "पीछे मुड़ें (U-Turn लें)";
+            return "सीधे चलें";
+        }
+
+        async function startNavigation(place) {
+            if (userLat === null || userLon === null) {
+                speak("आपकी मौजूदा लोकेशन नहीं मिल रही है।");
+                return;
+            }
+
+            speak(`${place.name} तक का रास्ता खोजा जा रहा है, कृपया प्रतीक्षा करें...`);
+            document.getElementById("savedListContainer").style.display = "none";
+
+            try {
+                const url = `https://router.project-osrm.org/route/v1/foot/${userLon},${userLat};${place.lon},${place.lat}?overview=false&steps=true`;
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (data.code !== "Ok" || !data.routes || data.routes.length === 0) {
+                    speak("इस जगह के लिए पैदल रास्ता नहीं मिल पाया।");
+                    return;
+                }
+
+                const route = data.routes[0];
+                const totalDistance = Math.round(route.distance);
+                routeSteps = route.legs[0].steps;
+                activeDestination = place;
+                currentStepIndex = 0;
+                lastSpokenDist = totalDistance;
+
+                document.getElementById("stopNavBtn").style.display = "block";
+
+                let firstTurnText = "";
+                if (routeSteps.length > 1) {
+                    const nextStep = routeSteps[1];
+                    const distToTurn = Math.round(routeSteps[0].distance);
+                    const turnDir = translateDirection(nextStep.maneuver.modifier, nextStep.maneuver.type);
+                    firstTurnText = `अभी सीधे चलें, ${distToTurn} मीटर बाद ${turnDir}।`;
+                } else {
+                    firstTurnText = `सीधे ${totalDistance} मीटर आगे चलें।`;
+                }
+
+                speak(`${place.name} के लिए नेविगेशन शुरू। कुल दूरी ${totalDistance} मीटर है। ${firstTurnText}`);
+
+            } catch (err) {
+                speak("इंटरनेट या सर्वर में समस्या है, रास्ता नहीं निकल पाया।");
+            }
+        }
+
+        function updateNavigation() {
+            if (!activeDestination || routeSteps.length === 0) return;
+
+            const distToFinal = getDistanceMeters(userLat, userLon, activeDestination.lat, activeDestination.lon);
+
+            if (distToFinal <= 12) {
+                speak(`आप अपनी मंजिल ${activeDestination.name} पर पहुँच गए हैं। नेविगेशन समाप्त।`);
+                stopNavigation(false);
+                return;
+            }
+
+            if (currentStepIndex + 1 < routeSteps.length) {
+                const nextStep = routeSteps[currentStepIndex + 1];
+                const turnLon = nextStep.maneuver.location[0];
+                const turnLat = nextStep.maneuver.location[1];
+                const distToTurn = getDistanceMeters(userLat, userLon, turnLat, turnLon);
+                const turnDir = translateDirection(nextStep.maneuver.modifier, nextStep.maneuver.type);
+
+                if (distToTurn <= 15) {
+                    currentStepIndex++;
+                    lastSpokenDist = distToFinal;
+                    speak(`अब ${turnDir}। आपकी मंजिल ${distToFinal} मीटर दूर है।`);
+                    return;
+                }
+
+                if (lastSpokenDist !== null && (lastSpokenDist - distToFinal) >= 50) {
+                    lastSpokenDist = distToFinal;
+                    speak(`सीधे चलते रहें। ${distToTurn} मीटर बाद ${turnDir}। मंजिल ${distToFinal} मीटर दूर है।`);
+                }
+            } else {
+                if (lastSpokenDist !== null && (lastSpokenDist - distToFinal) >= 50) {
+                    lastSpokenDist = distToFinal;
+                    speak(`सीधे चलते रहें। ${activeDestination.name} अब ${distToFinal} मीटर दूर है।`);
+                }
+            }
+        }
+
+        function stopNavigation(announce = true) {
+            activeDestination = null;
+            routeSteps = [];
+            currentStepIndex = 0;
+            lastSpokenDist = null;
+            document.getElementById("stopNavBtn").style.display = "none";
+            if (announce) {
+                speak("नेविगेशन बंद कर दिया गया है।");
+            }
+        }
+    </script>
+</body>
+</html>
